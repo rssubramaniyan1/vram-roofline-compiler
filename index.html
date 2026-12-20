@@ -1,0 +1,1451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VRAM &amp; Roofline Compiler — 5-Family LLM Inference Physics</title>
+  <style>
+    :root {
+      --bg: #faf9f6;
+      --surface: #ffffff;
+      --surface-subtle: #f4f2ec;
+      --ink: #161614;
+      --ink-muted: #5c5a54;
+      --ink-faint: #8b8880;
+      --border: #e4e1d8;
+      --border-strong: #cfc9bc;
+
+      --seg-weights: #2b4c7e;
+      --seg-kv: #d97706;
+      --seg-overhead: #78716c;
+      --limit-red: #dc2626;
+
+      --ok-bg: #ecfdf3;
+      --ok-ink: #166534;
+      --ok-border: #bbf7d0;
+
+      --warn-bg: #fffbeb;
+      --warn-ink: #92400e;
+      --warn-border: #fde68a;
+
+      --err-bg: #fef2f2;
+      --err-ink: #991b1b;
+      --err-border: #fecaca;
+
+      --info-bg: #eff6ff;
+      --info-ink: #1e40af;
+      --info-border: #bfdbfe;
+
+      --purple-bg: #f5f3ff;
+      --purple-ink: #5b21b6;
+      --purple-border: #ddd6fe;
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-serif: "Newsreader", "Iowan Old Style", Georgia, serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      padding: 16px 28px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .brand .subtitle {
+      color: var(--ink-muted);
+      font-size: 13px;
+    }
+
+    .unit-note {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 22px 28px 40px;
+      display: grid;
+      grid-template-columns: minmax(360px, 0.96fr) minmax(440px, 1.14fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 980px) {
+      main {
+        grid-template-columns: 1fr;
+        padding: 16px;
+      }
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+    }
+
+    /* HF Config Loader */
+    .hf-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    input[type="text"], input[type="number"] {
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 7px 11px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+      background: var(--bg);
+      outline: none;
+    }
+
+    input[type="text"]:focus, input[type="number"]:focus {
+      border-color: var(--ink);
+      background: #fff;
+    }
+
+    .hf-input { flex: 1; min-width: 190px; }
+    .params-input { width: 115px; }
+
+    .hf-status {
+      margin-top: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    /* Preset pills */
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .preset-pill {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: border-color 0.12s, background 0.12s;
+    }
+
+    .preset-pill:hover {
+      border-color: var(--ink-muted);
+      background: #ece9e0;
+    }
+
+    .preset-pill.active {
+      background: var(--ink);
+      color: #fff;
+      border-color: var(--ink);
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 92px;
+      resize: vertical;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 11px 13px;
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.48;
+      color: var(--ink);
+      background: var(--bg);
+      outline: none;
+    }
+
+    textarea:focus {
+      border-color: var(--ink);
+      background: #fff;
+    }
+
+    .controls-row {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    select {
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 8px 12px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    button.primary {
+      appearance: none;
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 16px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+
+    button.primary:hover { opacity: 0.88; }
+    button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.ghost {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    button.ghost:hover {
+      border-color: var(--ink);
+      color: var(--ink);
+    }
+
+    /* Streaming JSON viewer */
+    .json-viewer {
+      background: #171715;
+      color: #e7e5df;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      border-radius: 8px;
+      padding: 14px;
+      min-height: 270px;
+      max-height: 430px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .json-divider {
+      color: #fbbf24;
+      border-top: 1px dashed #44403c;
+      margin: 12px 0;
+      padding-top: 8px;
+      display: block;
+    }
+
+    /* Status & Telemetry bar */
+    .status-strip {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--ink-muted);
+    }
+
+    .status-badge.streaming { background: var(--info-bg); color: var(--info-ink); border-color: var(--info-border); }
+    .status-badge.retrying { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-border); }
+    .status-badge.verified { background: var(--ok-bg); color: var(--ok-ink); border-color: var(--ok-border); }
+    .status-badge.failed { background: var(--err-bg); color: var(--err-ink); border-color: var(--err-border); }
+
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+    .telemetry {
+      display: flex;
+      gap: 14px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+    }
+
+    .telemetry strong { color: var(--ink); font-weight: 600; }
+
+    .teacher-error-box {
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      display: none;
+    }
+
+    .teacher-error-box.error-final {
+      border-color: var(--err-border);
+      background: var(--err-bg);
+      color: var(--err-ink);
+    }
+
+    /* Architecture & Provenance Pills */
+    .arch-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .arch-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--ink-muted);
+    }
+
+    .arch-pill.family { background: var(--purple-bg); color: var(--purple-ink); border-color: var(--purple-border); }
+    .arch-pill.moe { background: var(--info-bg); color: var(--info-ink); border-color: var(--info-border); }
+    .arch-pill.tp-warn { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-border); }
+    .arch-pill.estimated { background: var(--err-bg); color: var(--err-ink); border-color: var(--err-border); }
+
+    /* VRAM Stacked Bar */
+    .vram-headline {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .vram-title {
+      font-family: var(--font-serif);
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .vram-numbers {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .vram-numbers.oom { color: var(--limit-red); }
+
+    .bar-stage {
+      position: relative;
+      padding-top: 24px;
+      padding-bottom: 6px;
+    }
+
+    .bar-track {
+      position: relative;
+      height: 36px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .bar-seg {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      overflow: hidden;
+      white-space: nowrap;
+      transition: width 0.14s ease-out;
+    }
+
+    .seg-weights { background: var(--seg-weights); }
+    .seg-kv { background: var(--seg-kv); }
+    .seg-overhead { background: var(--seg-overhead); }
+
+    .gpu-limit-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--limit-red);
+      z-index: 4;
+      pointer-events: none;
+      transition: left 0.14s ease-out;
+    }
+
+    .gpu-limit-label {
+      position: absolute;
+      top: 0;
+      transform: translateX(-50%);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--limit-red);
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--err-border);
+      white-space: nowrap;
+    }
+
+    .legend-row {
+      margin-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .legend-items { display: flex; gap: 14px; flex-wrap: wrap; }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+    .metrics-grid {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .metric-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 11px;
+    }
+
+    .metric-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+    }
+
+    .metric-value {
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .metric-value.oom { color: var(--limit-red); }
+    .metric-value.compute { color: #1d4ed8; }
+    .metric-value.bw { color: #166534; }
+
+    /* What-If Intuition Lab */
+    .lab-card {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+
+    .lab-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px 18px;
+      margin-top: 10px;
+    }
+
+    @media (max-width: 640px) { .lab-grid { grid-template-columns: 1fr; } }
+
+    .slider-group { display: flex; flex-direction: column; gap: 5px; }
+
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .slider-val { font-family: var(--font-mono); color: var(--seg-weights); }
+
+    input[type="range"] { width: 100%; accent-color: var(--ink); cursor: pointer; }
+
+    .attn-toggle-group {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 4px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .segmented button {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      cursor: pointer;
+      border-right: 1px solid var(--border);
+    }
+
+    .segmented button:last-child { border-right: none; }
+    .segmented button.active { background: var(--ink); color: #fff; }
+
+    .takeaway {
+      margin-top: 12px;
+      padding: 9px 12px;
+      background: var(--surface);
+      border-left: 3px solid var(--seg-kv);
+      border-radius: 0 6px 6px 0;
+      font-size: 12.5px;
+      color: var(--ink);
+    }
+
+    /* Formula Breakdown Collapsible */
+    details.formula-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+    }
+
+    details.formula-card summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    details.formula-card summary::-webkit-details-marker { display: none; }
+
+    .formula-rows { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; }
+
+    .formula-row {
+      padding: 10px 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+
+    .formula-term {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+    }
+
+    .formula-eq {
+      margin-top: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .formula-intuition { margin-top: 5px; font-size: 12px; color: var(--ink-muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>VRAM &amp; Roofline Compiler</h1>
+      <span class="subtitle">5-Family Architecture Router &middot; Pluggable HF <code>config.json</code> &middot; Self-Healing Physics Validation</span>
+    </div>
+    <span class="unit-note">Base-10 SI Units: 1 KB = 10<sup>3</sup> B &middot; 1 GB = 10<sup>9</sup> B</span>
+  </header>
+
+  <main>
+    <!-- LEFT PANEL -->
+    <section class="panel">
+      <!-- Pluggable Hugging Face config.json loader -->
+      <div class="card">
+        <div class="card-header">
+          <span class="eyebrow">Load Any Hugging Face <code>config.json</code> (Zero Weights Downloaded)</span>
+          <span style="font-size:11px;color:var(--ink-faint);">Routes MLA &rarr; Hybrid SSM &rarr; Sliding &rarr; GQA/MHA + MoE</span>
+        </div>
+        <div class="hf-row">
+          <input id="hfRepoInput" class="hf-input" type="text" placeholder="e.g. deepseek-ai/DeepSeek-V3 or Qwen/Qwen2.5-72B-Instruct" />
+          <input id="hfParamsInput" class="params-input" type="number" step="0.1" min="0.1" placeholder="Params B (opt)" title="Optional known total parameter count in billions (leave blank to estimate)" />
+          <button id="hfLoadBtn" class="ghost" type="button">Route Config</button>
+        </div>
+        <div id="hfStatus" class="hf-status"></div>
+      </div>
+
+      <!-- Deployment prompt & presets -->
+      <div class="card">
+        <div class="card-header">
+          <span class="eyebrow">1. Deployment Prompt &amp; 5-Family Adversarial Presets</span>
+          <span id="presetTrapBadge" style="font-size:11px;color:var(--ink-muted);">Click a preset or write your own</span>
+        </div>
+
+        <div id="presetsContainer" class="presets"></div>
+
+        <textarea id="promptInput" placeholder="Describe the LLM, GPU, precision, sequence length, and batch size..."></textarea>
+
+        <div class="controls-row">
+          <select id="modelSelect" aria-label="LLM Provider">
+            <option value="gemini-flash">Gemini Flash</option>
+            <option value="claude-haiku">Claude Haiku</option>
+          </select>
+          <button id="runBtn" class="primary">Compile &amp; Verify</button>
+          <span id="providerIdHint" style="font-family:var(--font-mono);font-size:11px;color:var(--ink-faint);"></span>
+        </div>
+      </div>
+
+      <!-- Streaming raw JSON viewer -->
+      <div class="card">
+        <div class="card-header">
+          <span class="eyebrow">2. Live Streaming Raw JSON</span>
+          <span id="attemptLabel" style="font-family:var(--font-mono);font-size:11px;color:var(--ink-muted);">Attempt 0</span>
+        </div>
+        <div id="jsonViewer" class="json-viewer">// Click "Compile &amp; Verify" to stream raw JSON from Gemini Flash or Claude Haiku.
+// Select any of the 15 presets (including DeepSeek-V3 MLA, gpt-oss-120b Sliding Window,
+// Jamba-1.5-Mini Hybrid SSM, Mixtral MoE, or TP=16 Duplication) or load any HF config.json above.</div>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL -->
+    <section class="panel">
+      <!-- Validator status & latency -->
+      <div class="card">
+        <div class="status-strip">
+          <div id="statusBadge" class="status-badge">
+            <span class="dot"></span>
+            <span id="statusText">IDLE &middot; EXPLORE LAB OR RUN COMPILER</span>
+          </div>
+          <div class="telemetry">
+            <span>TTFT: <strong id="ttftVal">&mdash;</strong></span>
+            <span>Total: <strong id="totalVal">&mdash;</strong></span>
+            <span>Pass: <strong id="attemptVal">&mdash;</strong></span>
+          </div>
+        </div>
+        <div id="teacherErrorBox" class="teacher-error-box"></div>
+      </div>
+
+      <!-- Stacked Horizontal VRAM Bar -->
+      <div class="card">
+        <div id="archPills" class="arch-pills"></div>
+
+        <div class="vram-headline">
+          <div>
+            <div class="eyebrow" id="configSubhead">Llama-3.1-8B-Instruct &middot; BF16 Weights / BF16 KV &middot; 1x RTX 4090 24GB</div>
+            <div class="vram-title">VRAM Footprint vs. GPU Limit</div>
+          </div>
+          <div id="vramSummary" class="vram-numbers">21.56 / 24.0 GB (89.8%)</div>
+        </div>
+
+        <div class="bar-stage">
+          <div id="gpuLimitMarker" class="gpu-limit-marker" style="left: 90%;">
+            <span id="gpuLimitLabel" class="gpu-limit-label">GPU Limit: 24 GB</span>
+          </div>
+          <div class="bar-track" aria-label="VRAM Breakdown Bar">
+            <div id="segWeights" class="bar-seg seg-weights" style="width: 60%;">Weights</div>
+            <div id="segKv" class="bar-seg seg-kv" style="width: 16%;">KV</div>
+            <div id="segOverhead" class="bar-seg seg-overhead" style="width: 5%;"></div>
+          </div>
+        </div>
+
+        <div class="legend-row">
+          <div class="legend-items">
+            <span class="legend-item"><span class="swatch" style="background:var(--seg-weights)"></span>Weights: <strong id="legWeights">16.06 GB</strong></span>
+            <span class="legend-item"><span class="swatch" style="background:var(--seg-kv)"></span>KV / State: <strong id="legKv">4.29 GB</strong></span>
+            <span class="legend-item"><span class="swatch" style="background:var(--seg-overhead)"></span>Overhead: <strong id="legOverhead">1.20 GB</strong></span>
+          </div>
+          <span style="font-family:var(--font-mono);font-size:11px;color:var(--limit-red);">&vert; Red line = Hardware VRAM cap</span>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <div class="metric-label">Bottleneck</div>
+            <div id="metricBottleneck" class="metric-value bw">MEMORY_BANDWIDTH_BOUND</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Decode AI vs Ridge</div>
+            <div id="metricRoofline" class="metric-value">0.79 / 163.9 F/B</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Est. Decode Speed</div>
+            <div id="metricToks" class="metric-value">49.5 tok/s</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive What-If Intuition Lab -->
+      <div class="lab-card">
+        <div class="card-header" style="margin-bottom:4px;">
+          <span class="eyebrow">What-If Intuition Lab (Instant 5-Family Browser Physics &mdash; No LLM Call)</span>
+          <button id="resetLabBtn" class="ghost">Reset to Plan</button>
+        </div>
+
+        <div class="lab-grid">
+          <div class="slider-group">
+            <div class="slider-head">
+              <label for="ctxSlider">Context Length</label>
+              <span id="ctxLabel" class="slider-val">32K (32,768)</span>
+            </div>
+            <input id="ctxSlider" type="range" min="0" max="7" step="1" value="5" />
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-head">
+              <label for="batchSlider">Concurrent Users / Batch Size</label>
+              <span id="batchLabel" class="slider-val">1 user</span>
+            </div>
+            <input id="batchSlider" type="range" min="1" max="128" step="1" value="1" />
+          </div>
+
+          <div class="attn-toggle-group">
+            <span style="font-size:12px;font-weight:600;">Attention Type (KV Head Compression)</span>
+            <div id="attnToggle" class="segmented" role="group" aria-label="Attention Type">
+              <button type="button" data-attn="mha">MHA (1:1)</button>
+              <button type="button" data-attn="gqa4" class="active">GQA 4:1</button>
+              <button type="button" data-attn="gqa8">GQA 8:1</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="labTakeaway" class="takeaway">
+          Drag Context Length, Concurrent Users, or Attention Type to see weights stay fixed while KV cache scales.
+        </div>
+      </div>
+
+      <!-- Collapsible Formula Breakdown -->
+      <details class="formula-card" open>
+        <summary>
+          <span class="eyebrow" style="color:var(--ink);">Formula Breakdown &amp; Real-World Intuition</span>
+          <span style="font-size:11.5px;color:var(--ink-muted);">Click to toggle</span>
+        </summary>
+        <div class="formula-rows">
+          <div class="formula-row">
+            <div class="formula-term">1. Static Model Weights (Total Params)</div>
+            <div id="eqWeights" class="formula-eq"></div>
+            <div id="noteWeights" class="formula-intuition"></div>
+          </div>
+
+          <div class="formula-row">
+            <div class="formula-term">2. Dynamic KV / State Memory (Routed Family Formula)</div>
+            <div id="eqKv" class="formula-eq"></div>
+            <div id="noteKv" class="formula-intuition"></div>
+          </div>
+
+          <div class="formula-row">
+            <div class="formula-term">3. GPU Ridge Point &amp; Decode Arithmetic Intensity</div>
+            <div id="eqRoofline" class="formula-eq"></div>
+            <div id="noteRoofline" class="formula-intuition"></div>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <script>
+    const CTX_STOPS = [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072];
+    const CTX_NAMES = ["1K", "2K", "4K", "8K", "16K", "32K", "64K", "128K"];
+
+    let BOOTSTRAP = {
+      models: {
+        "Llama-3.1-8B-Instruct": {
+          name: "Llama-3.1-8B-Instruct",
+          family: "STANDARD_GQA_MHA",
+          provenance: "VERIFIED",
+          params_b: 8.03,
+          active_params_b: 8.03,
+          is_moe: false,
+          num_experts: 1,
+          num_experts_per_tok: 1,
+          num_hidden_layers: 32,
+          num_attention_heads: 32,
+          num_key_value_heads: 8,
+          head_dim: 128,
+          effective_kv_heads_for_tp: 8
+        }
+      },
+      gpus: {
+        "RTX 4090 24GB": { vram_gb: 24.0, mem_bandwidth_gb_s: 1008.0, fp16_tflops: 165.2 }
+      },
+      dtype_bytes: { fp16: 2.0, bf16: 2.0, fp8: 1.0, int8: 1.0, int4: 0.5 },
+      quant_overhead: { fp16: 0.0, bf16: 0.0, fp8: 0.0, int8: 0.0, int4: 0.10 },
+      providers: { "gemini-flash": "gemini-3.5-flash-lite", "claude-haiku": "claude-haiku-4-5-20251001" },
+      tasks: []
+    };
+
+    let compiledBase = {
+      model_name: "Llama-3.1-8B-Instruct",
+      gpu_name: "RTX 4090 24GB",
+      gpu_count: 1,
+      architecture_family: "STANDARD_GQA_MHA",
+      provenance: "VERIFIED",
+      is_moe: false,
+      num_experts: 1,
+      num_experts_per_tok: 1,
+      weight_dtype: "bf16",
+      kv_dtype: "bf16",
+      seq_len: 32768,
+      batch_size: 1,
+      params_b: 8.03,
+      active_params_b: 8.03,
+      num_layers: 32,
+      num_attention_heads: 32,
+      num_kv_heads: 8,
+      head_dim: 128,
+      kv_lora_rank: null,
+      qk_rope_head_dim: null,
+      sliding_window: null,
+      num_global_layers: 0,
+      num_sliding_layers: 0,
+      num_attn_layers: 0,
+      num_ssm_layers: 0,
+      ssm_state_bytes_per_layer_per_seq: 0,
+      runtime_overhead_gb: 1.2,
+      gpu_vram_gb: 24.0,
+      mem_bandwidth_gb_s: 1008.0,
+      fp16_tflops: 165.2
+    };
+
+    let liveState = { ...compiledBase, attn_mode: "gqa4" };
+    let selectedExpectedSpec = null;
+
+    // DOM refs
+    const hfRepoInput = document.getElementById("hfRepoInput");
+    const hfParamsInput = document.getElementById("hfParamsInput");
+    const hfLoadBtn = document.getElementById("hfLoadBtn");
+    const hfStatus = document.getElementById("hfStatus");
+
+    const presetsContainer = document.getElementById("presetsContainer");
+    const presetTrapBadge = document.getElementById("presetTrapBadge");
+    const promptInput = document.getElementById("promptInput");
+    const modelSelect = document.getElementById("modelSelect");
+    const providerIdHint = document.getElementById("providerIdHint");
+    const runBtn = document.getElementById("runBtn");
+    const jsonViewer = document.getElementById("jsonViewer");
+    const attemptLabel = document.getElementById("attemptLabel");
+
+    const statusBadge = document.getElementById("statusBadge");
+    const statusText = document.getElementById("statusText");
+    const teacherErrorBox = document.getElementById("teacherErrorBox");
+    const ttftVal = document.getElementById("ttftVal");
+    const totalVal = document.getElementById("totalVal");
+    const attemptVal = document.getElementById("attemptVal");
+    const archPills = document.getElementById("archPills");
+
+    const ctxSlider = document.getElementById("ctxSlider");
+    const ctxLabel = document.getElementById("ctxLabel");
+    const batchSlider = document.getElementById("batchSlider");
+    const batchLabel = document.getElementById("batchLabel");
+    const attnButtons = document.querySelectorAll("#attnToggle button");
+    const labTakeaway = document.getElementById("labTakeaway");
+    const resetLabBtn = document.getElementById("resetLabBtn");
+
+    function nearestCtxIndex(seqLen) {
+      let bestIdx = 0, bestDiff = Infinity;
+      CTX_STOPS.forEach((v, i) => {
+        const d = Math.abs(v - seqLen);
+        if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+      });
+      return bestIdx;
+    }
+
+    function inferAttnMode(qHeads, kvHeads) {
+      const ratio = qHeads / Math.max(kvHeads, 1);
+      if (ratio <= 1.5) return "mha";
+      if (ratio <= 6) return "gqa4";
+      return "gqa8";
+    }
+
+    function kvHeadsForMode(qHeads, mode) {
+      if (mode === "mha") return qHeads;
+      if (mode === "gqa4") return Math.max(1, Math.round(qHeads / 4));
+      return Math.max(1, Math.round(qHeads / 8));
+    }
+
+    // 5-Family Deterministic Browser Physics Engine (mirrors architectures.py + specs.py)
+    function computeLocalPhysics(s) {
+      const wBytes = BOOTSTRAP.dtype_bytes[s.weight_dtype] ?? 2.0;
+      const wOver = BOOTSTRAP.quant_overhead[s.weight_dtype] ?? 0.0;
+      const kBytes = BOOTSTRAP.dtype_bytes[s.kv_dtype] ?? 2.0;
+
+      const weightGb = s.params_b * wBytes * (1.0 + wOver);
+      const activeParams = s.active_params_b || s.params_b;
+      const activeWeightGb = activeParams * wBytes * (1.0 + wOver);
+
+      const effKvHeadsForTp = s.architecture_family === "MLA" ? 1 : Math.max(1, s.num_kv_heads);
+      const tpCopies = s.gpu_count > effKvHeadsForTp ? Math.ceil(s.gpu_count / effKvHeadsForTp) : 1;
+      const copyStr = tpCopies > 1 ? ` × ${tpCopies} TP copies` : "";
+
+      let totalKvBytes = 0;
+      let kvEq = "";
+      let kvNote = "";
+
+      if (s.architecture_family === "MLA") {
+        const latent = (s.kv_lora_rank || 512) + (s.qk_rope_head_dim || 64);
+        totalKvBytes = s.num_layers * latent * kBytes * s.seq_len * s.batch_size * tpCopies;
+        kvEq = `${s.num_layers}L × (${s.kv_lora_rank} + ${s.qk_rope_head_dim}) latent × ${kBytes}B × ${s.seq_len.toLocaleString()} tok × ${s.batch_size}B${copyStr} ÷ 1e9 = ${(totalKvBytes / 1e9).toFixed(3)} GB`;
+        kvNote = `MLA caches a single compressed latent vector + RoPE key (NO 2× factor, ignoring vestigial num_kv_heads=${s.num_kv_heads}).` +
+          (tpCopies > 1 ? ` Under pure TP=${s.gpu_count}, that 1 shared latent head is duplicated ${tpCopies}× across ranks.` : "");
+      } else if (s.architecture_family === "HYBRID_SSM") {
+        const attnBytes = 2 * s.num_attn_layers * s.num_kv_heads * s.head_dim * kBytes * s.seq_len * s.batch_size * tpCopies;
+        const fixedState = s.num_ssm_layers * (s.ssm_state_bytes_per_layer_per_seq || 573440) * s.batch_size;
+        totalKvBytes = attnBytes + fixedState;
+        kvEq = `[Attn: 2 × ${s.num_attn_layers}L × ${s.num_kv_heads} KV × ${s.head_dim}d × ${kBytes}B × ${s.seq_len.toLocaleString()} × ${s.batch_size}B${copyStr}] + [SSM: ${s.num_ssm_layers}L × ${((s.ssm_state_bytes_per_layer_per_seq || 573440)/1e3).toFixed(1)}KB × ${s.batch_size}B] = ${(totalKvBytes / 1e9).toFixed(3)} GB`;
+        kvNote = `Only ${s.num_attn_layers}/${s.num_layers} layers grow KV with context; the ${s.num_ssm_layers} Mamba/SSM layers hold a constant ${(fixedState / 1e6).toFixed(1)} MB recurrent state that never grows with seq_len.`;
+      } else if (s.architecture_family === "SLIDING_WINDOW") {
+        const w = s.sliding_window || 4096;
+        const effSlide = Math.min(s.seq_len, w);
+        const perL = 2 * s.num_kv_heads * s.head_dim * kBytes;
+        totalKvBytes = perL * (s.num_global_layers * s.seq_len + s.num_sliding_layers * effSlide) * s.batch_size * tpCopies;
+        kvEq = `2 × ${s.num_kv_heads} KV × ${s.head_dim}d × ${kBytes}B × (${s.num_global_layers} global×${s.seq_len.toLocaleString()} + ${s.num_sliding_layers} sliding×min(${s.seq_len.toLocaleString()},${w.toLocaleString()})) × ${s.batch_size}B${copyStr} ÷ 1e9 = ${(totalKvBytes / 1e9).toFixed(3)} GB`;
+        kvNote = `Sliding layers cap KV storage at window W=${w.toLocaleString()} tokens; only the ${s.num_global_layers} global layer(s) grow linearly beyond W.`;
+      } else {
+        totalKvBytes = 2 * s.num_layers * s.num_kv_heads * s.head_dim * kBytes * s.seq_len * s.batch_size * tpCopies;
+        kvEq = `2 × ${s.num_layers}L × ${s.num_kv_heads} KV heads × ${s.head_dim}d × ${kBytes}B × ${s.seq_len.toLocaleString()} tok × ${s.batch_size}B${copyStr} ÷ 1e9 = ${(totalKvBytes / 1e9).toFixed(3)} GB`;
+        kvNote = tpCopies > 1
+          ? `TP=${s.gpu_count} exceeds ${s.num_kv_heads} KV heads, duplicating KV cache ${tpCopies}× across GPUs (usable KV capacity divides by ${tpCopies}).`
+          : `Standard MHA/GQA grows linearly with context × batch — a server that boots fine in dev can still OOM under long prompts or high traffic.`;
+      }
+
+      const kvGb = totalKvBytes / 1e9;
+      const kvPerTokKb = (totalKvBytes / (s.seq_len * s.batch_size)) / 1e3;
+      const totalVram = weightGb + kvGb + s.runtime_overhead_gb;
+      const gpuLimit = s.gpu_vram_gb * s.gpu_count;
+      const fits = totalVram <= gpuLimit;
+
+      const ridge = (s.fp16_tflops * 1000.0) / s.mem_bandwidth_gb_s;
+      let effWeightReadGb = weightGb;
+      if (s.is_moe && (s.num_experts || 1) > 1) {
+        const hitProb = (s.num_experts_per_tok || 2) / s.num_experts;
+        const extraFrac = 1.0 - Math.pow(1.0 - hitProb, Math.max(0, s.batch_size - 1));
+        effWeightReadGb = activeWeightGb + (weightGb - activeWeightGb) * extraFrac;
+      }
+
+      const activeBytesGb = effWeightReadGb + kvGb;
+      const decodeAi = (2.0 * activeParams * s.batch_size) / activeBytesGb;
+
+      let bottleneck = "MEMORY_BANDWIDTH_BOUND";
+      if (!fits) bottleneck = "VRAM_OOM";
+      else if (decodeAi >= ridge) bottleneck = "COMPUTE_BOUND";
+
+      const bwTokS = (s.mem_bandwidth_gb_s * s.gpu_count * s.batch_size) / activeBytesGb;
+      const computeTokS = (s.fp16_tflops * 1000.0 * s.gpu_count) / (2.0 * activeParams);
+      const tokS = Math.min(bwTokS, computeTokS);
+
+      return {
+        wBytes, wOver, kBytes, activeParams, effWeightReadGb,
+        weightGb, kvPerTokKb, kvGb, totalVram, gpuLimit, fits,
+        ridge, decodeAi, bottleneck, tokS, tpCopies, kvEq, kvNote
+      };
+    }
+
+    function buildTakeaway(s, p, lastChanged) {
+      const overBy = p.totalVram - p.gpuLimit;
+      if (!p.fits) {
+        return `VRAM limit breached by +${overBy.toFixed(2)} GB (${p.totalVram.toFixed(2)} vs ${p.gpuLimit.toFixed(0)} GB) — shrink context, cut batch size, quantize KV to FP8, or add GPUs.`;
+      }
+      if (p.tpCopies > 1) {
+        return `Multi-GPU TP=${s.gpu_count} duplicates KV cache ${p.tpCopies}× across ranks (${p.kvGb.toFixed(2)} GB total) because shardable KV heads < TP degree.`;
+      }
+      if (p.bottleneck === "COMPUTE_BOUND") {
+        return `Batching ${s.batch_size} users amortized static weights past the GPU ridge point (${p.decodeAi.toFixed(1)} ≥ ${p.ridge.toFixed(1)} FLOPs/B) — decode just flipped COMPUTE_BOUND!`;
+      }
+      if (s.architecture_family === "MLA") {
+        return `MLA compresses KV cache to ${p.kvPerTokKb.toFixed(1)} KB/tok (no 2× factor) — over 50× smaller than naive GQA on vestigial num_kv_heads=${s.num_kv_heads}.`;
+      }
+      if (s.architecture_family === "HYBRID_SSM") {
+        return `Hybrid SSM keeps ${s.num_ssm_layers} Mamba layers at constant recurrent state; only ${s.num_attn_layers} attention layers grow with context (${p.kvGb.toFixed(2)} GB).`;
+      }
+      if (s.architecture_family === "SLIDING_WINDOW" && s.seq_len > (s.sliding_window || 4096)) {
+        return `Sliding window W=${(s.sliding_window || 4096).toLocaleString()} caps ${s.num_sliding_layers} layers so KV stays at ${p.kvGb.toFixed(2)} GB even at ${s.seq_len.toLocaleString()} tokens.`;
+      }
+      if (lastChanged === "attn" && s.architecture_family === "STANDARD_GQA_MHA") {
+        const mhaKv = p.kvGb * (s.num_attention_heads / s.num_kv_heads);
+        const saved = mhaKv - p.kvGb;
+        if (s.attn_mode === "mha") {
+          return `MHA (1:1) stores a full KV head for every query head — KV cache jumps to ${p.kvGb.toFixed(2)} GB, shrinking max context & concurrency.`;
+        }
+        return `GQA (${s.num_attention_heads}:${s.num_kv_heads}) slashes KV cache by ${((1 - s.num_kv_heads / s.num_attention_heads) * 100).toFixed(0)}% — saving ${saved.toFixed(2)} GB while weights stay untouched.`;
+      }
+      if (p.kvGb > p.weightGb) {
+        return `Dynamic KV cache (${p.kvGb.toFixed(2)} GB) now exceeds static weights (${p.weightGb.toFixed(2)} GB) — long context & batch size dominate VRAM at scale.`;
+      }
+      if (lastChanged === "batch") {
+        return `Doubling concurrent users doubles KV cache (${p.kvGb.toFixed(2)} GB), while static weights (${p.weightGb.toFixed(2)} GB) stay completely fixed.`;
+      }
+      if (lastChanged === "ctx") {
+        return `Every 2× jump in context length scales token-growing KV (${p.kvGb.toFixed(2)} GB), while model weights (${p.weightGb.toFixed(2)} GB) stay constant.`;
+      }
+      return `Decode AI is ${p.decodeAi.toFixed(2)} FLOPs/B vs GPU ridge ${p.ridge.toFixed(1)} FLOPs/B — Tensor Cores wait on VRAM bandwidth (~${p.tokS.toFixed(1)} tok/s ceiling).`;
+    }
+
+    function renderVisualization(lastChanged = null) {
+      const s = liveState;
+      const p = computeLocalPhysics(s);
+
+      // Architecture, MoE, TP Duplication, & Provenance pills
+      const pills = [`<span class="arch-pill family">FAMILY: ${s.architecture_family}</span>`];
+      if (s.is_moe) {
+        pills.push(`<span class="arch-pill moe">MoE: ${s.params_b}B total / ${p.activeParams}B active (${s.num_experts_per_tok}/${s.num_experts})</span>`);
+      }
+      if (p.tpCopies > 1) {
+        pills.push(`<span class="arch-pill tp-warn">TP KV DUPLICATION: ${p.tpCopies}× copies</span>`);
+      }
+      if (s.provenance === "ESTIMATED") {
+        pills.push(`<span class="arch-pill estimated">PROVENANCE: ESTIMATED</span>`);
+      } else if (s.provenance === "HF_CONFIG_LIVE") {
+        pills.push(`<span class="arch-pill">HF config.json LIVE</span>`);
+      }
+      archPills.innerHTML = pills.join("");
+
+      document.getElementById("configSubhead").textContent =
+        `${s.model_name} · ${s.weight_dtype.toUpperCase()} Weights / ${s.kv_dtype.toUpperCase()} KV · ${s.gpu_count}x ${s.gpu_name}`;
+
+      const pct = (p.totalVram / p.gpuLimit) * 100;
+      const summaryEl = document.getElementById("vramSummary");
+      summaryEl.textContent = `${p.totalVram.toFixed(2)} / ${p.gpuLimit.toFixed(1)} GB (${pct.toFixed(1)}%)`;
+      summaryEl.className = "vram-numbers" + (p.fits ? "" : " oom");
+
+      const scaleMax = Math.max(p.gpuLimit * 1.15, p.totalVram * 1.04);
+      const wPct = Math.min(100, (p.weightGb / scaleMax) * 100);
+      const kPct = Math.min(100 - wPct, (p.kvGb / scaleMax) * 100);
+      const oPct = Math.min(100 - wPct - kPct, (s.runtime_overhead_gb / scaleMax) * 100);
+      const limitPct = Math.max(6, Math.min(94, (p.gpuLimit / scaleMax) * 100));
+
+      const segW = document.getElementById("segWeights");
+      const segK = document.getElementById("segKv");
+      const segO = document.getElementById("segOverhead");
+      segW.style.width = `${wPct}%`;
+      segK.style.width = `${kPct}%`;
+      segO.style.width = `${oPct}%`;
+      segW.textContent = wPct > 11 ? `Weights (${p.weightGb.toFixed(1)}G)` : "";
+      segK.textContent = kPct > 10 ? `KV (${p.kvGb.toFixed(1)}G)` : "";
+      segO.textContent = oPct > 8 ? `OH` : "";
+
+      document.getElementById("gpuLimitMarker").style.left = `${limitPct}%`;
+      document.getElementById("gpuLimitLabel").textContent = `GPU Limit: ${p.gpuLimit.toFixed(0)} GB`;
+
+      document.getElementById("legWeights").textContent = `${p.weightGb.toFixed(2)} GB`;
+      document.getElementById("legKv").textContent = `${p.kvGb.toFixed(2)} GB`;
+      document.getElementById("legOverhead").textContent = `${s.runtime_overhead_gb.toFixed(2)} GB`;
+
+      const bnEl = document.getElementById("metricBottleneck");
+      bnEl.textContent = p.bottleneck;
+      bnEl.className = "metric-value " + (p.bottleneck === "VRAM_OOM" ? "oom" : (p.bottleneck === "COMPUTE_BOUND" ? "compute" : "bw"));
+      document.getElementById("metricRoofline").textContent = `${p.decodeAi.toFixed(2)} / ${p.ridge.toFixed(1)} F/B`;
+      document.getElementById("metricToks").textContent = p.fits ? `${p.tokS.toFixed(1)} tok/s` : "OOM (0 tok/s)";
+
+      const cIdx = nearestCtxIndex(s.seq_len);
+      ctxSlider.value = cIdx;
+      ctxLabel.textContent = `${CTX_NAMES[cIdx]} (${s.seq_len.toLocaleString()} tok)`;
+      batchSlider.value = Math.min(128, Math.max(1, s.batch_size));
+      batchLabel.textContent = `${s.batch_size} ${s.batch_size === 1 ? "user" : "users"}`;
+      const isMla = s.architecture_family === "MLA";
+      attnButtons.forEach(btn => {
+        btn.disabled = isMla;
+        btn.style.opacity = isMla ? "0.45" : "1";
+        btn.classList.toggle("active", !isMla && btn.dataset.attn === s.attn_mode);
+      });
+
+      labTakeaway.textContent = buildTakeaway(s, p, lastChanged);
+
+      // Formula Breakdown
+      document.getElementById("eqWeights").textContent =
+        `${s.params_b}B total × ${p.wBytes} B/param × (1 + ${(p.wOver * 100).toFixed(0)}% meta) = ${p.weightGb.toFixed(2)} GB`;
+      document.getElementById("noteWeights").innerHTML = s.is_moe
+        ? `<strong>What breaks if this blows up:</strong> Even though MoE only runs ${p.activeParams}B active params per token, ALL ${s.params_b}B total expert weights must fit in VRAM at startup or the model instantly OOMs.`
+        : `<strong>What breaks if this blows up:</strong> The model won't even load onto the GPU at startup (instant OOM before token #1) — quantizing to FP8/INT4 or sharding across multiple GPUs is the only fix.`;
+
+      document.getElementById("eqKv").textContent = p.kvEq + ` (${p.kvPerTokKb.toFixed(1)} KB/tok eff.)`;
+      document.getElementById("noteKv").innerHTML = `<strong>What breaks if this blows up:</strong> ${p.kvNote}`;
+
+      document.getElementById("eqRoofline").textContent =
+        `Ridge = (${s.fp16_tflops} TFLOPS × 1000) ÷ ${s.mem_bandwidth_gb_s} GB/s = ${p.ridge.toFixed(1)} FLOPs/B  |  ` +
+        `Decode AI = (2 × ${p.activeParams}B active × ${s.batch_size}) ÷ (${p.effWeightReadGb.toFixed(2)} + ${p.kvGb.toFixed(2)}) = ${p.decodeAi.toFixed(2)} FLOPs/B`;
+      document.getElementById("noteRoofline").innerHTML =
+        `<strong>What breaks if this blows up:</strong> When Decode AI sits far below the Ridge Point, 95%+ of your Tensor Cores idle waiting on HBM reads — only higher memory bandwidth, smaller weights, or larger batches lift throughput.`;
+    }
+
+    function applyPhysicsBase(phys) {
+      compiledBase = {
+        model_name: phys.model_name,
+        gpu_name: phys.gpu_name,
+        gpu_count: phys.gpu_count,
+        architecture_family: phys.architecture_family || phys.family || "STANDARD_GQA_MHA",
+        provenance: phys.provenance || "VERIFIED",
+        is_moe: Boolean(phys.is_moe),
+        num_experts: phys.num_experts || 1,
+        num_experts_per_tok: phys.num_experts_per_tok || 1,
+        weight_dtype: phys.weight_dtype,
+        kv_dtype: phys.kv_dtype,
+        seq_len: phys.seq_len,
+        batch_size: phys.batch_size,
+        params_b: phys.params_b,
+        active_params_b: phys.active_params_b || phys.params_b,
+        num_layers: phys.num_layers ?? phys.num_hidden_layers,
+        num_attention_heads: phys.num_attention_heads,
+        num_kv_heads: phys.num_kv_heads ?? phys.num_key_value_heads,
+        head_dim: phys.head_dim,
+        kv_lora_rank: phys.kv_lora_rank ?? null,
+        qk_rope_head_dim: phys.qk_rope_head_dim ?? null,
+        sliding_window: phys.sliding_window ?? null,
+        num_global_layers: phys.num_global_layers ?? 0,
+        num_sliding_layers: phys.num_sliding_layers ?? 0,
+        num_attn_layers: phys.num_attn_layers ?? 0,
+        num_ssm_layers: phys.num_ssm_layers ?? 0,
+        ssm_state_bytes_per_layer_per_seq: phys.ssm_state_bytes_per_layer_per_seq ?? 0,
+        runtime_overhead_gb: phys.runtime_overhead_gb ?? 1.2,
+        gpu_vram_gb: phys.gpu_vram_gb,
+        mem_bandwidth_gb_s: phys.mem_bandwidth_gb_s,
+        fp16_tflops: phys.fp16_tflops
+      };
+      liveState = {
+        ...compiledBase,
+        attn_mode: inferAttnMode(compiledBase.num_attention_heads, compiledBase.num_kv_heads)
+      };
+      renderVisualization();
+    }
+
+    function setStatus(kind, text, errorDetail = null) {
+      statusBadge.className = "status-badge " + kind;
+      statusText.textContent = text;
+      if (errorDetail) {
+        teacherErrorBox.style.display = "block";
+        teacherErrorBox.textContent = errorDetail;
+        teacherErrorBox.className = "teacher-error-box" + (kind === "failed" ? " error-final" : "");
+      } else {
+        teacherErrorBox.style.display = "none";
+        teacherErrorBox.textContent = "";
+      }
+    }
+
+    // Load any public HF repo config.json via POST /api/hf-config
+    hfLoadBtn.addEventListener("click", async () => {
+      const repoId = hfRepoInput.value.trim();
+      if (!repoId) return;
+      hfLoadBtn.disabled = true;
+      hfStatus.textContent = `Fetching https://huggingface.co/${repoId}/raw/main/config.json …`;
+
+      try {
+        const body = { repo_id: repoId };
+        if (hfParamsInput.value) body.params_b = Number(hfParamsInput.value);
+
+        const res = await fetch("/api/hf-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        const m = data.model;
+        BOOTSTRAP.models[m.name] = m;
+        promptInput.value = data.suggested_prompt;
+        selectedExpectedSpec = null;
+        document.querySelectorAll(".preset-pill").forEach(el => el.classList.remove("active"));
+        presetTrapBadge.textContent = `Routed: ${m.family}${m.is_moe ? " + MoE" : ""}`;
+        hfStatus.textContent = `Routed ${m.name} -> ${m.family} (${m.params_b}B total / ${m.active_params_b}B active, provenance=${m.provenance})`;
+
+        const g = BOOTSTRAP.gpus["H100-80GB"] || Object.values(BOOTSTRAP.gpus)[0];
+        applyPhysicsBase({
+          ...m,
+          model_name: m.name,
+          gpu_name: "H100-80GB",
+          gpu_count: 1,
+          weight_dtype: "bf16",
+          kv_dtype: "bf16",
+          seq_len: 32768,
+          batch_size: 1,
+          runtime_overhead_gb: 2.0,
+          gpu_vram_gb: g.vram_gb,
+          mem_bandwidth_gb_s: g.mem_bandwidth_gb_s,
+          fp16_tflops: g.fp16_tflops
+        });
+      } catch (err) {
+        hfStatus.textContent = `Error: ${err.message}`;
+      } finally {
+        hfLoadBtn.disabled = false;
+      }
+    });
+
+    // What-If slider listeners
+    ctxSlider.addEventListener("input", () => {
+      liveState.seq_len = CTX_STOPS[Number(ctxSlider.value)];
+      renderVisualization("ctx");
+    });
+
+    batchSlider.addEventListener("input", () => {
+      liveState.batch_size = Number(batchSlider.value);
+      renderVisualization("batch");
+    });
+
+    attnButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (liveState.architecture_family === "MLA") return;
+        liveState.attn_mode = btn.dataset.attn;
+        liveState.num_kv_heads = kvHeadsForMode(liveState.num_attention_heads, liveState.attn_mode);
+        renderVisualization("attn");
+      });
+    });
+
+    resetLabBtn.addEventListener("click", () => {
+      liveState = {
+        ...compiledBase,
+        attn_mode: inferAttnMode(compiledBase.num_attention_heads, compiledBase.num_kv_heads)
+      };
+      renderVisualization();
+    });
+
+    modelSelect.addEventListener("change", () => {
+      providerIdHint.textContent = BOOTSTRAP.providers[modelSelect.value] || "";
+    });
+
+    promptInput.addEventListener("input", () => {
+      selectedExpectedSpec = null;
+      document.querySelectorAll(".preset-pill").forEach(el => el.classList.remove("active"));
+      presetTrapBadge.textContent = "Custom prompt";
+    });
+
+    function selectPreset(task, pillEl) {
+      promptInput.value = task.prompt;
+      selectedExpectedSpec = task.expected_spec;
+      document.querySelectorAll(".preset-pill").forEach(el => el.classList.remove("active"));
+      pillEl.classList.add("active");
+      presetTrapBadge.textContent = `Trap: ${task.category}`;
+
+      const m = BOOTSTRAP.models[task.expected_spec.model_name];
+      const g = BOOTSTRAP.gpus[task.expected_spec.gpu_name];
+      if (m && g) {
+        applyPhysicsBase({
+          ...m,
+          ...task.expected_spec,
+          runtime_overhead_gb: Math.max(1.0, task.expected_spec.gpu_count * 1.0),
+          gpu_vram_gb: g.vram_gb,
+          mem_bandwidth_gb_s: g.mem_bandwidth_gb_s,
+          fp16_tflops: g.fp16_tflops
+        });
+      }
+    }
+
+    // Stream compilation via POST /stream SSE
+    runBtn.addEventListener("click", async () => {
+      const prompt = promptInput.value.trim();
+      if (!prompt) return;
+
+      runBtn.disabled = true;
+      jsonViewer.textContent = "";
+      attemptLabel.textContent = "Attempt 1";
+      ttftVal.textContent = "…";
+      totalVal.textContent = "…";
+      attemptVal.textContent = "1";
+      setStatus("streaming", "STREAMING ATTEMPT 1…");
+
+      try {
+        const res = await fetch("/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt,
+            model: modelSelect.value,
+            expected_spec: selectedExpectedSpec
+          })
+        });
+
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() || "";
+
+          for (const frame of parts) {
+            const line = frame.split("\n").find(l => l.startsWith("data: "));
+            if (!line) continue;
+            const evt = JSON.parse(line.slice(6));
+
+            if (evt.type === "status") {
+              attemptLabel.textContent = `Attempt ${evt.attempt}`;
+              attemptVal.textContent = String(evt.attempt);
+              if (evt.attempt === 2) {
+                const div = document.createElement("span");
+                div.className = "json-divider";
+                div.textContent = "// --- SELF-HEALING RETRY (Attempt 2) ---";
+                jsonViewer.appendChild(div);
+              }
+            } else if (evt.type === "token") {
+              jsonViewer.appendChild(document.createTextNode(evt.chunk));
+              jsonViewer.scrollTop = jsonViewer.scrollHeight;
+            } else if (evt.type === "retry") {
+              const firstLine = (evt.error || "").split("\n")[0];
+              setStatus("retrying", `RETRYING: ${firstLine}`, evt.error);
+            } else if (evt.type === "done") {
+              ttftVal.textContent = `${evt.ttft_ms} ms`;
+              totalVal.textContent = `${evt.total_ms} ms`;
+              attemptVal.textContent = `${evt.attempt}/2`;
+              if (evt.valid) {
+                setStatus(
+                  "verified",
+                  evt.attempt === 1 ? "PHYSICS VERIFIED (1ST PASS)" : "PHYSICS VERIFIED (SELF-HEALED ON RETRY)",
+                  null
+                );
+              } else {
+                setStatus("failed", "VALIDATION FAILED AFTER RETRY", evt.error);
+              }
+              if (evt.physics) applyPhysicsBase(evt.physics);
+            } else if (evt.type === "error") {
+              setStatus("failed", "PROVIDER ERROR", evt.error);
+            }
+          }
+        }
+      } catch (err) {
+        setStatus("failed", "REQUEST ERROR", String(err));
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    async function init() {
+      try {
+        const resp = await fetch("/api/bootstrap");
+        if (resp.ok) BOOTSTRAP = await resp.json();
+      } catch (_) {}
+
+      providerIdHint.textContent = BOOTSTRAP.providers[modelSelect.value] || "";
+
+      presetsContainer.innerHTML = "";
+      (BOOTSTRAP.tasks || []).forEach((task, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "preset-pill";
+        btn.textContent = task.name;
+        btn.title = task.trap;
+        btn.addEventListener("click", () => selectPreset(task, btn));
+        presetsContainer.appendChild(btn);
+        if (idx === 0) selectPreset(task, btn);
+      });
+
+      if (!promptInput.value) {
+        promptInput.value =
+          "Compile a VRAM and roofline deployment plan for Llama-3.1-8B-Instruct using bf16 weights and bf16 KV cache on 1x RTX 4090 24GB with sequence length 32768 (32K) and batch size 1. Assume 1.2 GB runtime overhead.";
+      }
+
+      renderVisualization();
+    }
+
+    init();
+  </script>
+</body>
+</html>

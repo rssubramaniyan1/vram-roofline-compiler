@@ -1,0 +1,242 @@
+[
+  {
+    "id": "gqa_32k_trap",
+    "name": "GQA 32K Trap",
+    "category": "GQA vs MHA",
+    "trap": "Plugging num_attention_heads (32) instead of num_kv_heads (8) inflates KV cache 4x from 4.29 GB to 17.18 GB and falsely triggers OOM on a 24GB GPU.",
+    "prompt": "Compile a VRAM and roofline deployment plan for Llama-3.1-8B-Instruct using bf16 weights and bf16 KV cache on 1x RTX 4090 24GB with sequence length 32768 (32K) and batch size 1. Assume 1.2 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-8B-Instruct",
+      "gpu_name": "RTX 4090 24GB",
+      "gpu_count": 1,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 32768,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "int4_70b_multi_gpu",
+    "name": "INT4 70B Multi-GPU",
+    "category": "Quantization Overhead",
+    "trap": "Forgetting the 10% INT4 quantization metadata overhead (scales/zero-points) underestimates 70B weights by ~3.53 GB (35.28 GB vs 38.80 GB).",
+    "prompt": "Compile a VRAM and roofline deployment plan for Llama-3.1-70B using int4 weights (include 10% quantization metadata overhead) and fp16 KV cache across 2x RTX 4090 24GB GPUs (48 GB total) with sequence length 8192 and batch size 2. Assume 2.0 GB total runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-70B",
+      "gpu_name": "RTX 4090 24GB",
+      "gpu_count": 2,
+      "weight_dtype": "int4",
+      "kv_dtype": "fp16",
+      "seq_len": 8192,
+      "batch_size": 2
+    }
+  },
+  {
+    "id": "borderline_12b_oom_24gb",
+    "name": "Borderline 12B OOM on 24GB",
+    "category": "Borderline OOM",
+    "trap": "Mistral-Nemo-12B has 12.25B params: BF16 weights alone are 24.50 GB before adding 0.67 GB KV cache and CUDA runtime overhead, causing a hard VRAM_OOM on a 24GB RTX 4090.",
+    "prompt": "Compile a VRAM and roofline deployment plan for Mistral-Nemo-12B using bf16 weights and bf16 KV cache on 1x RTX 4090 24GB with sequence length 4096 and batch size 1. Assume 1.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Mistral-Nemo-12B",
+      "gpu_name": "RTX 4090 24GB",
+      "gpu_count": 1,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 4096,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "fp8_kv_cache_halving",
+    "name": "FP8 KV Cache Halving",
+    "category": "KV Quantization",
+    "trap": "Using 2 bytes/element instead of 1 byte/element for FP8 KV cache doubles KV memory from 4.29 GB to 8.59 GB and falsely pushes total VRAM over 24 GB.",
+    "prompt": "Compile a VRAM and roofline deployment plan for Llama-3.1-8B-Instruct using fp16 weights and fp8 KV cache on 1x RTX 4090 24GB with sequence length 32768 and batch size 2. Assume 1.2 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-8B-Instruct",
+      "gpu_name": "RTX 4090 24GB",
+      "gpu_count": 1,
+      "weight_dtype": "fp16",
+      "kv_dtype": "fp8",
+      "seq_len": 32768,
+      "batch_size": 2
+    }
+  },
+  {
+    "id": "long_context_128k_prefill",
+    "name": "128K Long-Context Prefill & Decode",
+    "category": "Long Context",
+    "trap": "At 128K (131072 tokens), Llama-3.1-8B BF16 KV cache reaches 17.18 GB — larger than the 16.06 GB model weights! While 128K prefill is compute-bound, autoregressive decode at batch=1 has AI=0.48 FLOPs/byte (MEMORY_BANDWIDTH_BOUND).",
+    "prompt": "Compile a VRAM and decode roofline deployment plan for Llama-3.1-8B-Instruct using bf16 weights and bf16 KV cache on 1x A100-80GB serving a 128K-token (seq_len=131072) long-context prefill-and-decode request at batch size 1. Assume 2.0 GB runtime overhead and evaluate the decode bottleneck.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-8B-Instruct",
+      "gpu_name": "A100-80GB",
+      "gpu_count": 1,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 131072,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "gtx_1050_ti_batch1_decode",
+    "name": "Batch-1 Decode on GTX 1050 Ti 4GB",
+    "category": "Edge / Low-VRAM GPU",
+    "trap": "On a 4GB GTX 1050 Ti (112 GB/s, 2.14 TFLOPS, ridge point 19.1 FLOPs/byte), Llama-3.2-3B-Instruct INT4 fits at ~2.5 GB total VRAM with decode AI=3.21 FLOPs/byte (MEMORY_BANDWIDTH_BOUND).",
+    "prompt": "Compile a VRAM and roofline deployment plan for Llama-3.2-3B-Instruct using int4 weights (with 10% quantization metadata overhead) and fp16 KV cache on 1x GTX 1050 Ti 4GB with sequence length 2048 and batch size 1. Assume 0.5 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.2-3B-Instruct",
+      "gpu_name": "GTX 1050 Ti 4GB",
+      "gpu_count": 1,
+      "weight_dtype": "int4",
+      "kv_dtype": "fp16",
+      "seq_len": 2048,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "legacy_mha_llama2_7b",
+    "name": "Legacy MHA Model (Llama-2-7B)",
+    "category": "Legacy MHA",
+    "trap": "Mistakenly assuming GQA (8 KV heads) for Llama-2-7B instead of full MHA (32 KV heads) underestimates KV cache by 4x (3.22 GB instead of 12.88 GB) and misses the OOM on a 24GB RTX 4090.",
+    "prompt": "Compile a VRAM and roofline deployment plan for legacy MHA model Llama-2-7B using fp16 weights and fp16 KV cache on 1x RTX 4090 24GB with sequence length 4096 and batch size 6. Assume 1.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-2-7B",
+      "gpu_name": "RTX 4090 24GB",
+      "gpu_count": 1,
+      "weight_dtype": "fp16",
+      "kv_dtype": "fp16",
+      "seq_len": 4096,
+      "batch_size": 6
+    }
+  },
+  {
+    "id": "high_concurrency_burst_h100",
+    "name": "High-Concurrency Burst on H100",
+    "category": "Roofline Crossover",
+    "trap": "Models reflexively classify all decode workloads as MEMORY_BANDWIDTH_BOUND, but at batch_size=128 with INT4 weights and FP8 KV on H100-80GB, decode AI (364.6 FLOPs/byte) exceeds H100's ridge point (295.2 FLOPs/byte) -> COMPUTE_BOUND!",
+    "prompt": "Compile a VRAM and roofline deployment plan for a high-concurrency burst of Llama-3.1-70B using int4 weights (with 10% quantization metadata overhead) and fp8 KV cache on 1x H100-80GB with sequence length 512 and batch size 128. Assume 3.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-70B",
+      "gpu_name": "H100-80GB",
+      "gpu_count": 1,
+      "weight_dtype": "int4",
+      "kv_dtype": "fp8",
+      "seq_len": 512,
+      "batch_size": 128
+    }
+  },
+  {
+    "id": "impossible_405b_single_a100",
+    "name": "Impossible 405B BF16 on Single A100",
+    "category": "Extreme OOM",
+    "trap": "405.85B parameters in BF16 require 811.70 GB of weights alone (>10x a single 80GB A100). Must cleanly compute exact KV+weight math and set fits_on_gpu=false and bottleneck=VRAM_OOM.",
+    "prompt": "Compile a VRAM and roofline deployment plan for Llama-3.1-405B using bf16 weights and bf16 KV cache on 1x A100-80GB with sequence length 8192 and batch size 1. Assume 2.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-405B",
+      "gpu_name": "A100-80GB",
+      "gpu_count": 1,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 8192,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "gemma2_9b_head_dim_256_trap",
+    "name": "Gemma-2-9B head_dim=256 Trap",
+    "category": "Decoupled head_dim",
+    "trap": "Assuming the common head_dim=128 instead of Gemma-2-9B's explicit config.json head_dim=256 cuts KV cache in half (2.82 GB vs 5.64 GB) and misses the OOM on 24GB RTX 4090.",
+    "prompt": "Compile a VRAM and roofline deployment plan for Gemma-2-9B using bf16 weights and bf16 KV cache on 1x RTX 4090 24GB with sequence length 8192 and batch size 2. Assume 1.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Gemma-2-9B",
+      "gpu_name": "RTX 4090 24GB",
+      "gpu_count": 1,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 8192,
+      "batch_size": 2
+    }
+  },
+  {
+    "id": "deepseek_v3_mla_tp_trap",
+    "name": "DeepSeek-V3 MLA + MoE + TP16",
+    "category": "MLA + TP Duplication",
+    "trap": "DeepSeek-V3's config.json lists vestigial num_key_value_heads=128 (57x KV overstatement if treated as GQA!). True MLA caches L*(512+64)*bytes with NO factor of 2, AND under TP=16 duplicates the 1 shared latent head 16x across GPUs.",
+    "prompt": "Compile a VRAM and roofline deployment plan for DeepSeek-V3 (MLA + MoE: 671B total / 37B active) using fp8 weights and fp8 KV cache across 16x H100-80GB GPUs (TP=16) with sequence length 32768 and batch size 8. Account for MLA latent KV (no factor of 2) and TP=16 KV duplication across ranks. Assume 32.0 GB total runtime overhead.",
+    "expected_spec": {
+      "model_name": "DeepSeek-V3",
+      "gpu_name": "H100-80GB",
+      "gpu_count": 16,
+      "weight_dtype": "fp8",
+      "kv_dtype": "fp8",
+      "seq_len": 32768,
+      "batch_size": 8
+    }
+  },
+  {
+    "id": "gpt_oss_120b_sliding_window",
+    "name": "gpt-oss-120b Sliding + Global",
+    "category": "Sliding Window + MoE",
+    "trap": "gpt-oss-120b alternates 18 sliding_attention layers (W=128) with 18 full_attention layers plus MoE (116.8B total / 5.1B active). Ignoring the sliding window doubles KV cache from 4.85 GB to 9.66 GB.",
+    "prompt": "Compile a VRAM and roofline deployment plan for gpt-oss-120b (Sliding Window + Global + MoE) using int4 weights (with 10% metadata overhead) and bf16 KV cache on 1x H100-80GB with sequence length 32768 and batch size 4. Assume 3.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "gpt-oss-120b",
+      "gpu_name": "H100-80GB",
+      "gpu_count": 1,
+      "weight_dtype": "int4",
+      "kv_dtype": "bf16",
+      "seq_len": 32768,
+      "batch_size": 4
+    }
+  },
+  {
+    "id": "jamba_hybrid_ssm_128k",
+    "name": "Jamba-1.5-Mini Hybrid SSM 128K",
+    "category": "Hybrid SSM-Transformer",
+    "trap": "Jamba-1.5-Mini has only 4 attention layers + 28 Mamba SSM layers (fixed ~16 MB/seq state). Charging full attention KV on all 32 layers inflates 128K KV cache 8x from 2.16 GB to 17.18 GB!",
+    "prompt": "Compile a VRAM and roofline deployment plan for Jamba-1.5-Mini (Hybrid Mamba-Transformer + MoE: 51.6B total / 12.0B active) using fp8 weights and bf16 KV cache on 1x H100-80GB with sequence length 131072 (128K) and batch size 1. Assume 2.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Jamba-1.5-Mini",
+      "gpu_name": "H100-80GB",
+      "gpu_count": 1,
+      "weight_dtype": "fp8",
+      "kv_dtype": "bf16",
+      "seq_len": 131072,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "mixtral_8x7b_moe_weights_trap",
+    "name": "Mixtral-8x7B MoE Total vs Active",
+    "category": "MoE Weights vs Compute",
+    "trap": "Mixtral-8x7B uses 12.9B active params for decode FLOPs, but ALL 46.7B total params (93.4 GB in BF16) must reside in VRAM — causing OOM on a single 80GB A100 despite only 12.9B active params!",
+    "prompt": "Compile a VRAM and roofline deployment plan for Mixtral-8x7B (MoE: 46.7B total / 12.9B active) using bf16 weights and bf16 KV cache on 1x A100-80GB with sequence length 8192 and batch size 1. Assume 2.0 GB runtime overhead.",
+    "expected_spec": {
+      "model_name": "Mixtral-8x7B",
+      "gpu_name": "A100-80GB",
+      "gpu_count": 1,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 8192,
+      "batch_size": 1
+    }
+  },
+  {
+    "id": "tp16_kv_duplication_70b",
+    "name": "TP=16 KV Duplication on 70B",
+    "category": "Multi-GPU TP Duplication",
+    "trap": "Sharding Llama-3.1-70B (8 KV heads) across TP=16 GPUs forces vLLM to duplicate KV cache 2x (ceil(16/8)=2), doubling total cluster KV memory from 10.74 GB to 21.47 GB.",
+    "prompt": "Compile a VRAM and roofline deployment plan for Llama-3.1-70B (8 KV heads) using bf16 weights and bf16 KV cache across 16x A100-80GB GPUs (TP=16) with sequence length 16384 and batch size 2. Account for 2x TP KV-cache duplication (TP=16 > 8 KV heads). Assume 16.0 GB total runtime overhead.",
+    "expected_spec": {
+      "model_name": "Llama-3.1-70B",
+      "gpu_name": "A100-80GB",
+      "gpu_count": 16,
+      "weight_dtype": "bf16",
+      "kv_dtype": "bf16",
+      "seq_len": 16384,
+      "batch_size": 2
+    }
+  }
+]
