@@ -2,7 +2,7 @@
 
 > **Watch the 4-minute 1080p studio-narrated walkthrough:** [`demo_cinematic.mp4` (Release v1.0.0)](https://github.com/rssubramaniyan1/vram-roofline-compiler/releases/tag/v1.0.0)
 
-## What Is This? (In Plain English)
+## What Is This?
 
 Running an AI model on a GPU feels like guesswork until it crashes.
 
